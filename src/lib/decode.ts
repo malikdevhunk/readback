@@ -195,7 +195,7 @@ function typedData(td: TypedData, opts: { site?: string; now?: number }, ownerHi
       sentence.push({ text: amountText(amt, decimals, symbol ?? short(token)), tone: isUnlimited(amt) ? 'danger' : undefined });
       amountFlags(amt, `message.details[${i}].amount`, flags, amt === MAX_UINT160 ? '2¹⁶⁰ − 1, the largest value Permit2 accepts' : undefined);
       deadlineFlags(exp, `message.details[${i}].expiration`, 'pull these tokens', flags);
-      facts.push(`Token ${i + 1}: ${symbol ?? ents.ref(token, 'TOKEN')}, allowance ${amountText(amt, decimals, symbol)}, allowance expires ${exp.text}.`);
+      facts.push(`Token ${i + 1}: ${ents.ref(token, 'TOKEN')}, allowance ${amountText(amt, decimals, symbol)}, allowance expires ${exp.text}.`);
       fields.push({ label: `Token ${i + 1}`, value: symbol ? `${symbol} (${token})` : token, mono: !symbol }, { label: `Amount ${i + 1}`, value: amountText(amt, decimals, symbol) }, { label: `Expires ${i + 1}`, value: exp.text });
     });
     const firstExp = whenFromSeconds(toBig(details[0]?.expiration), now);
@@ -217,7 +217,7 @@ function typedData(td: TypedData, opts: { site?: string; now?: number }, ownerHi
       if (i > 0) sentence.push({ text: ', ' });
       sentence.push({ text: amountText(amt, decimals, symbol ?? short(token)), tone: 'danger' });
       amountFlags(amt, `message.permitted[${i}].amount`, flags);
-      facts.push(`Token ${i + 1}: ${symbol ?? ents.ref(token, 'TOKEN')}, amount ${amountText(amt, decimals, symbol)}.`);
+      facts.push(`Token ${i + 1}: ${ents.ref(token, 'TOKEN')}, amount ${amountText(amt, decimals, symbol)}.`);
       fields.push({ label: `Token ${i + 1}`, value: symbol ?? token, mono: !symbol }, { label: `Amount ${i + 1}`, value: amountText(amt, decimals, symbol) });
     });
     sentence.push({ text: ' out of your wallet in one go, any time before ' }, { text: dl.text }, { text: '.' });
@@ -431,7 +431,7 @@ function transaction(o: Record<string, unknown>, opts: { site?: string; now?: nu
     const ti = tokenInfo(token);
     sentence = [{ text: 'You let ' }, addrSeg(spender), { text: ' pull ' }, { text: amountText(amt, ti.decimals, ti.symbol ?? short(token)), tone: isUnlimited(amt) ? 'danger' : undefined }, ...untilSegs(exp, ' through Permit2 until ')];
     spenderFlags(spender, flags); amountFlags(amt, 'calldata word 3 (amount)', flags); deadlineFlags(exp, 'calldata word 4 (expiration)', 'pull tokens', flags);
-    facts.push(`Permit2 approve: ${ents.ref(spender, 'SPENDER')} can pull ${amountText(amt, ti.decimals, ti.symbol)} of ${ti.symbol ?? ents.ref(token, 'TOKEN')} until ${exp.text}.`);
+    facts.push(`Permit2 approve: ${ents.ref(spender, 'SPENDER')} can pull ${amountText(amt, ti.decimals, ti.symbol)} of ${ents.ref(token, 'TOKEN')} until ${exp.text}.`);
     fields.push({ label: 'Spender', value: spender, mono: true });
   } else if (data === '0x' || data === '') {
     kind = 'Plain ETH transfer';
