@@ -376,14 +376,14 @@ function ExplainBody({ ai, rb, onExplain, t, lang }: { ai: AiState; rb: Readback
           <ul className="ex-list checks">{d.checks.map((x, i) => <li key={i}><IconTick size={16} /><span><Hydrated text={x} rb={rb} /></span></li>)}</ul>
         </div>
       )}
-      <ReceiptLine r={ai.receipt} t={t} />
+      <ReceiptLine r={ai.receipt} t={t} rb={rb} />
     </div>
   );
 }
 
-function ReceiptLine({ r, t, compact = false }: { r: Receipt; t: Strings; compact?: boolean }) {
+function ReceiptLine({ r, t, rb, compact = false }: { r: Receipt; t: Strings; rb?: Readback | null; compact?: boolean }) {
   const local = r.source === 'on_device';
-  const n = countRedactions(r.sent);
+  const n = countRedactions(r.sent, rb?.entities);
   const why = t.reasons[r.reasonKey]?.(r.reasonVars) ?? r.reason;
   const secs = `${(r.ms / 1000).toFixed(1)} s`;
   const summary = <summary>{local ? t.seeLocal : t.seeCloud}</summary>;

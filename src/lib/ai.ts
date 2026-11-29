@@ -102,6 +102,11 @@ export function route(lang: string, chars: number, userAllowsCloud: boolean, dev
       ? { mode: InferenceMode.ONLY_IN_CLOUD, key: 'langCloud', vars: { lang }, reason: `Gemini Nano in Chrome can’t write ${LANG_NAMES[lang] ?? lang} yet, so this goes to the cloud model, redacted.` }
       : { blocked: `Gemini Nano can’t write ${LANG_NAMES[lang] ?? lang} yet and cloud fallback is off. Pick English, Spanish or Japanese, or allow redacted cloud fallback.` };
   }
+  // The SDK only builds its on-device adapter when Chrome exposes LanguageModel. Without it,
+  // ONLY_ON_DEVICE silently goes to the cloud, so a device-only request must stop here instead.
+  if (!cloudOk && !hasBuiltinModel()) {
+    return { blocked: 'This browser has no built-in model and cloud fallback is off, so nothing was sent. Use Chrome on desktop with Gemini Nano, or allow redacted cloud fallback.' };
+  }
   if (chars > routing.maxOnDeviceChars) {
     return cloudOk
       ? { mode: InferenceMode.PREFER_IN_CLOUD, key: 'longCloud', vars: { n: chars.toLocaleString('en-US') }, reason: `This request is long (${chars.toLocaleString('en-US')} characters), so the cloud model goes first.` }
@@ -111,6 +116,15 @@ export function route(lang: string, chars: number, userAllowsCloud: boolean, dev
   const key: ReasonKey = device === 'available' ? 'nanoReady' : device === 'unsupported' ? 'noBuiltin' : 'nanoNotReady';
   const why = { nanoReady: 'Gemini Nano is ready on this device.', noBuiltin: 'This browser has no built-in model, so the redacted cloud fallback answers.', nanoNotReady: 'Gemini Nano isn’t ready here, so the redacted cloud fallback may answer.' }[key as 'nanoReady'];
   return { mode: InferenceMode.PREFER_ON_DEVICE, reason: why, key };
+}
+
+function hasBuiltinModel(): boolean {
+  return Boolean((globalThis as unknown as { LanguageModel?: unknown }).LanguageModel);
+}
+
+/** Raw wallet addresses or emails that survived redaction. The prompt must have none on either path. */
+export function leaks(prompt: string): string[] {
+  return prompt.match(/0x[0-9a-fA-F]{40}|[\w.+-]+@[\w-]+\.[\w.]+/g) ?? [];
 }
 
 export const LANG_NAMES: Record<string, string> = { en: 'English', es: 'Spanish', ja: 'Japanese', hi: 'Hindi' };
@@ -136,6 +150,11 @@ const STYLE: Record<string, string> = {
 
 const VERDICT: Record<Readback['level'], string> = { danger: 'Do not sign', caution: 'Check before signing', routine: 'Looks routine' };
 
+// Quoted request text is attacker-written and can carry addresses or emails, so it is redacted too.
+function quoted(rb: Readback): string {
+  return rb.quoted ? `<quoted>${redactText(rb.quoted, rb.entities).text}</quoted>\n` : '';
+}
+
 export function explainPrompt(rb: Readback, lang: string): string {
   const flags = rb.flags.map((f) => `- [${f.severity}] ${f.title}: ${f.detail}`).join('\n');
   return `${RULES}
@@ -147,7 +166,7 @@ FACTS:
 ${rb.facts.map((f) => '- ' + f).join('\n')}
 FLAGS:
 ${flags || '- none'}
-${rb.quoted ? `<quoted>${rb.quoted}</quoted>\n` : ''}
+${quoted(rb)}
 Return JSON with: headline (max 14 words), whatHappens (2 to 4 short sentences about what signing does), worstCase (one sentence), checks (2 or 3 things to check before signing). Every field must be in the output language.`;
 }
 
@@ -162,7 +181,7 @@ REQUEST TYPE: ${rb.kind}
 VERDICT: ${VERDICT[rb.level]}
 FACTS:
 ${rb.facts.map((f) => '- ' + f).join('\n')}
-${rb.quoted ? `<quoted>${rb.quoted}</quoted>\n` : ''}
+${quoted(rb)}
 USER QUESTION: ${q.text}
 
 Return JSON with: answer.`,
@@ -216,6 +235,9 @@ export interface Explanation { headline: string; whatHappens: string[]; worstCas
 
 export async function run<T>(kind: 'explain' | 'ask', prompt: string, lang: string, r: Route, onProgress?: (p: number) => void): Promise<{ data: T; receipt: Receipt }> {
   await start();
+  // Last check before anything is sent, on either path.
+  if (leaks(prompt).length) throw new Error('Readback stopped this request because it still contained a raw address or email.');
+  if (r.mode === InferenceMode.ONLY_ON_DEVICE && !hasBuiltinModel()) throw new Error('ONLY_ON_DEVICE: on-device model not available');
   const m = model(kind, r.mode, lang);
   if (r.mode !== InferenceMode.ONLY_IN_CLOUD) {
     // Must run inside a user gesture; the first call may start the Nano download.
@@ -232,6 +254,7 @@ export async function run<T>(kind: 'explain' | 'ask', prompt: string, lang: stri
   }
   const ms = Math.round(performance.now() - t0);
   const source = (res.response.inferenceSource ?? (r.mode === InferenceMode.ONLY_ON_DEVICE ? 'on_device' : 'in_cloud')) as Receipt['source'];
+  if (r.mode === InferenceMode.ONLY_ON_DEVICE && source !== 'on_device') throw new Error('ONLY_ON_DEVICE: answer did not come from the device');
   const data = parseJson<T>(res.response.text());
   return { data, receipt: { source, mode: r.mode, reason: r.reason, reasonKey: r.key, reasonVars: r.vars, ms, sent: prompt, model: source === 'on_device' ? 'Gemini Nano (Chrome)' : routing.cloudModel } };
 }

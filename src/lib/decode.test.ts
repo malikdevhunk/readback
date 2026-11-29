@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { decode, DecodeError } from './decode';
 import { SAMPLES } from './samples';
-import { redactText } from './redact';
-import { explainPrompt } from './ai';
+import { redactText, countRedactions } from './redact';
+import { explainPrompt, askPrompt, route, leaks } from './ai';
 import { STRINGS } from './i18n';
 
 const get = (id: string) => SAMPLES.find((s) => s.id === id)!;
@@ -85,5 +85,36 @@ describe('interface languages', () => {
     expect(p).toContain('Write in Hindi');
     expect(p).toContain('PhonePe');
     expect(p).toContain('VERDICT: Do not sign');
+  });
+});
+
+describe('privacy boundary', () => {
+  const siwe = `evil.example wants you to sign in with your Ethereum account:\n0x744b5ad62ce607514dee3cc9350773fa8328da69\n\nSend rewards to 0x5a2b415f649691263e0c42d50f7d8e2e7354646d or mail bob@corp.example\n\nURI: https://evil.example\nVersion: 1\nChain ID: 1\nNonce: abc\nIssued At: 2026-11-29T00:00:00Z`;
+  it('no sample prompt carries a raw address or email', () => {
+    for (const s of SAMPLES) {
+      const rb = run(s.id);
+      expect(leaks(explainPrompt(rb, 'en'))).toEqual([]);
+      expect(leaks(askPrompt(rb, 'Is 0x5a2b415f649691263e0c42d50f7d8e2e7354646d safe? me@x.example', 'en').prompt)).toEqual([]);
+    }
+  });
+  it('redacts addresses and emails inside quoted request text', () => {
+    const p = explainPrompt(decode(siwe, { site: 'evil.example' }), 'en');
+    expect(leaks(p)).toEqual([]);
+    expect(p).toContain('[EMAIL]');
+    expect(leaks(explainPrompt(decode('Verify alice@mail.example to claim'), 'en'))).toEqual([]);
+  });
+  it('receipt counts only values hidden from the request, not the example placeholders in the rules', () => {
+    const p2 = run('permit2-claim');
+    expect(countRedactions(explainPrompt(p2, 'en'), p2.entities)).toBe(1); // the spender; the wallet address is not in this request
+    const sp = run('seaport-zero');
+    expect(countRedactions(explainPrompt(sp, 'en'), sp.entities)).toBe(2); // [YOUR_WALLET], [RECIPIENT]
+    const sl = run('siwe-lookalike');
+    expect(countRedactions(explainPrompt(sl, 'en'), sl.entities)).toBe(0);
+    const sw = decode(siwe, { site: 'evil.example' });
+    expect(countRedactions(explainPrompt(sw, 'en'), sw.entities)).toBe(2); // [ADDRESS], [EMAIL]
+  });
+  it('device-only never routes to the SDK when the browser has no built-in model', () => {
+    expect(route('en', 500, false, 'unsupported')).toHaveProperty('blocked');
+    expect(route('en', 500, true, 'unsupported')).not.toHaveProperty('blocked');
   });
 });

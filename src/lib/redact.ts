@@ -25,6 +25,18 @@ export function rehydrate(text: string, entities: Entity[]): Piece[] {
   });
 }
 
-export function countRedactions(prompt: string): number {
-  return (prompt.match(/\[[A-Z_0-9]+\]/g) ?? []).length;
+const GENERIC = new Set(['[ADDRESS]', '[HEX_VALUE]', '[EMAIL]']);
+
+/**
+ * How many real values the request part of the prompt hides. The fixed instructions mention
+ * placeholders as examples, so only the text from "REQUEST TYPE:" on is counted. A named
+ * placeholder counts once, and only when it stands for an address found in the request;
+ * generic ones ([ADDRESS], [HEX_VALUE], [EMAIL]) count per use.
+ */
+export function countRedactions(prompt: string, entities?: Entity[]): number {
+  const at = prompt.indexOf('REQUEST TYPE:');
+  const tokens = (at >= 0 ? prompt.slice(at) : prompt).match(/\[[A-Z_0-9]+\]/g) ?? [];
+  const real = entities && new Set(entities.map((e) => e.placeholder));
+  const named = new Set(tokens.filter((t) => !GENERIC.has(t) && (!real || real.has(t))));
+  return named.size + tokens.filter((t) => GENERIC.has(t)).length;
 }
