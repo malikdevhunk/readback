@@ -1,11 +1,11 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { decode, DecodeError, type Readback, type Segment, type Flag } from './lib/decode';
 import { SAMPLES } from './lib/samples';
-import { rehydrate, countRedactions } from './lib/redact';
+import { rehydrate, countRedactions, scanPrompt, boundary } from './lib/redact';
 import { strings, type Strings } from './lib/i18n';
 import {
   configured, start, deviceState, route, run, explainPrompt, askPrompt, LANG_NATIVE,
-  type DeviceState, type Explanation, type Receipt,
+  type DeviceState, type Explanation, type Receipt, type Route,
 } from './lib/ai';
 import { IconStop, IconCaution, IconCheck, IconInfo, IconChip, IconCloud, IconLock, IconMark, IconOffline, IconTick } from './icons';
 
@@ -88,7 +88,16 @@ export default function App() {
 
   async function explain(r = rb, l = lang) {
     if (!r) return;
-    if (import.meta.env.DEV && MOCK) { setAi({ status: 'loading' }); const m = await import('./dev/mock'); setAi(await m.mockExplain(r, l, MOCK)); return; }
+    if (!scanPrompt(explainPrompt(r, l)).ok) {
+      setAi({ status: 'error', message: 'Leak check stopped the call: the prompt still had a raw address, long hex, or email.' });
+      return;
+    }
+    if (import.meta.env.DEV && MOCK) {
+      setAi({ status: 'loading' });
+      const m = await import('./dev/mock');
+      setAi(await m.mockExplain(r, l, MOCK, allowCloud, MOCK === 'device' ? 'available' : device));
+      return;
+    }
     if (!configured) { setAi({ status: 'off' }); return; }
     const prompt = explainPrompt(r, l);
     const rt = route(l, prompt.length, allowCloud, device);
@@ -106,6 +115,10 @@ export default function App() {
     e.preventDefault();
     if (!rb || !question.trim()) return;
     const { prompt } = askPrompt(rb, question, lang);
+    if (!scanPrompt(prompt).ok) {
+      setAsk({ status: 'error', message: 'Readback stopped the question: a raw address, long hex value, or email was still in the prompt.' });
+      return;
+    }
     const rt = route(lang, prompt.length, allowCloud, device);
     if ('blocked' in rt) { setAsk({ status: 'error', message: rt.blocked }); return; }
     setAsk({ status: 'loading' });
@@ -157,7 +170,7 @@ export default function App() {
 
         <section className="sheet" ref={resultRef} tabIndex={-1} aria-live="polite" aria-label="Readback result">
           {rb ? (
-            <Result rb={rb} ai={ai} ask={ask} lang={lang} setLang={(l) => { setLang(l); void explain(rb, l); }}
+            <Result rb={rb} ai={ai} ask={ask} lang={lang} device={device} setLang={(l) => { setLang(l); void explain(rb, l); }}
               allowCloud={allowCloud} setAllowCloud={setAllowCloud} onExplain={() => explain()}
               question={question} setQuestion={setQuestion} onAsk={onAsk} />
           ) : <Empty />}
@@ -197,6 +210,8 @@ export default function App() {
 
 function friendly(e: unknown, allowCloud: boolean, online: boolean): string {
   const m = String((e as Error)?.message ?? e);
+  if (/leak check/i.test(m)) return 'Readback stopped the explanation: a raw address, long hex value, or email was still in the prompt. The verdict above still holds.';
+  if (/discarded|inferenceSource/i.test(m)) return 'Cloud fallback is off, but this answer did not come from the device. Readback discarded it. The verdict above still holds.';
   if (/on-device|ONLY_ON_DEVICE|not available/i.test(m) && !allowCloud) return 'Gemini Nano isn’t available in this browser and cloud fallback is off. Use Chrome on desktop, or allow redacted cloud fallback.';
   if (!online) return 'You’re offline and Gemini Nano isn’t ready on this device, so no model could answer. The verdict above still holds.';
   if (/app.?check|403|permission/i.test(m)) return 'The cloud model refused the request (App Check). Reload the page and try again.';
@@ -226,9 +241,9 @@ function Empty() {
     <div className="empty">
       <h2 className="h-section">What you’ll see here</h2>
       <ol className="steps">
-        <li><span><strong>A verdict</strong> from fixed, open rules: do not sign, check first, or routine.</span></li>
-        <li><span><strong>One sentence</strong> that says what the signature lets someone do, with the risky part marked.</span></li>
-        <li><span><strong>A plain-words explanation</strong> from Gemini, run on this device when Chrome has Gemini Nano. If it has to use the cloud, every address is removed first.</span></li>
+        <li><span><strong>This device decides.</strong> Fixed rules give the verdict: do not sign, check first, or routine. Gemini never chooses the risk.</span></li>
+        <li><span><strong>Private values stay here.</strong> Addresses, long hex and emails become placeholders. A leak check blocks the model if a raw value is still in the prompt.</span></li>
+        <li><span><strong>Gemini explains.</strong> On this device with Gemini Nano when it can. The cloud, if it is used, gets that same redacted prompt.</span></li>
       </ol>
       <p className="empty-foot"><IconLock size={16} /> Readback never asks you to connect a wallet.</p>
     </div>
@@ -253,12 +268,12 @@ const SEV: Record<Flag['severity'], { Icon: typeof IconStop }> = {
 };
 
 interface ResultProps {
-  rb: Readback; ai: AiState; ask: AskState; lang: string; setLang: (l: string) => void;
+  rb: Readback; ai: AiState; ask: AskState; lang: string; device: DeviceState; setLang: (l: string) => void;
   allowCloud: boolean; setAllowCloud: (v: boolean) => void; onExplain: () => void;
   question: string; setQuestion: (q: string) => void; onAsk: (e: FormEvent) => void;
 }
 
-function Result({ rb, ai, ask, lang, setLang, allowCloud, setAllowCloud, onExplain, question, setQuestion, onAsk }: ResultProps) {
+function Result({ rb, ai, ask, lang, device, setLang, allowCloud, setAllowCloud, onExplain, question, setQuestion, onAsk }: ResultProps) {
   const L = LEVEL[rb.level];
   const t = strings(lang);
   return (
@@ -289,6 +304,8 @@ function Result({ rb, ai, ask, lang, setLang, allowCloud, setAllowCloud, onExpla
           })}
         </ul>
       )}
+
+      <HybridPath rb={rb} lang={lang} allowCloud={allowCloud} device={device} ai={ai} t={t} />
 
       <section className="explain" aria-labelledby="explain-h" lang={lang}>
         <div className="explain-head">
@@ -321,7 +338,7 @@ function Result({ rb, ai, ask, lang, setLang, allowCloud, setAllowCloud, onExpla
             <input id="q" name="q" type="text" autoComplete="off" placeholder={t.askPlaceholder} value={question} onChange={(e) => setQuestion(e.target.value)} maxLength={500} />
             <button type="submit" className="btn" disabled={ask.status === 'loading'}>{ask.status === 'loading' ? t.asking : t.askBtn}</button>
           </form>
-          {ask.status === 'done' && (<div className="answer"><p><Hydrated text={ask.answer} rb={rb} /></p><ReceiptLine r={ask.receipt} t={t} compact /></div>)}
+          {ask.status === 'done' && (<div className="answer"><p><Hydrated text={ask.answer} rb={rb} /></p><ReceiptLine r={ask.receipt} t={t} entities={rb.entities} compact /></div>)}
           {ask.status === 'error' && <p className="field-error" role="alert"><IconCaution size={16} /> {ask.message}</p>}
         </section>
       )}
@@ -376,21 +393,21 @@ function ExplainBody({ ai, rb, onExplain, t, lang }: { ai: AiState; rb: Readback
           <ul className="ex-list checks">{d.checks.map((x, i) => <li key={i}><IconTick size={16} /><span><Hydrated text={x} rb={rb} /></span></li>)}</ul>
         </div>
       )}
-      <ReceiptLine r={ai.receipt} t={t} />
+      <ReceiptLine r={ai.receipt} t={t} entities={rb.entities} />
     </div>
   );
 }
 
-function ReceiptLine({ r, t, compact = false }: { r: Receipt; t: Strings; compact?: boolean }) {
+function ReceiptLine({ r, t, entities, compact = false }: { r: Receipt; t: Strings; entities: Readback['entities']; compact?: boolean }) {
   const local = r.source === 'on_device';
-  const n = countRedactions(r.sent);
+  const n = countRedactions(r.sent, entities);
   const why = t.reasons[r.reasonKey]?.(r.reasonVars) ?? r.reason;
   const secs = `${(r.ms / 1000).toFixed(1)} s`;
   const summary = <summary>{local ? t.seeLocal : t.seeCloud}</summary>;
   if (compact) return (
     <div className={`receipt compact ${local ? 'is-local' : 'is-cloud'}`}>
       <p className="receipt-main">{local ? <IconChip size={16} /> : <IconCloud size={16} />}<span>{local ? t.onDevice : t.inCloud} · {r.model} · {secs}</span></p>
-      <details className="sent">{summary}<pre lang="en">{r.sent}</pre></details>
+      <details className="sent">{summary}<PromptText text={r.sent} /></details>
     </div>
   );
   return (
@@ -406,7 +423,88 @@ function ReceiptLine({ r, t, compact = false }: { r: Receipt; t: Strings; compac
       </dl>
       <p className="receipt-note">{local ? t.localNote : t.cloudNote(n)}</p>
       <p className="receipt-why">{why}</p>
-      <details className="sent">{summary}<pre lang="en">{r.sent}</pre></details>
+      <details className="sent">{summary}<PromptText text={r.sent} /></details>
     </aside>
+  );
+}
+
+function PromptText({ text }: { text: string }) {
+  const parts = text.split(/(\[[A-Z][A-Z0-9_]*\])/g);
+  return (
+    <pre lang="en">
+      {parts.map((p, i) => /^\[[A-Z][A-Z0-9_]*\]$/.test(p) ? <mark key={i} className="ph">{p}</mark> : <span key={i}>{p}</span>)}
+    </pre>
+  );
+}
+
+function HybridPath({ rb, lang, allowCloud, device, ai, t }: { rb: Readback; lang: string; allowCloud: boolean; device: DeviceState; ai: AiState; t: Strings }) {
+  const prompt = explainPrompt(rb, lang);
+  const leak = scanPrompt(prompt);
+  const planned = route(lang, prompt.length, allowCloud, device);
+  const { rows, publicNames } = boundary(rb.entities);
+  const done = ai.status === 'done' ? ai.receipt : null;
+  const planMode = 'blocked' in planned ? null : planned.mode;
+  const where = done
+    ? (done.source === 'on_device' ? t.onDevice : t.inCloud)
+    : (planMode ? t.modes[planMode] : t.whereDevice);
+  return (
+    <section className="path" aria-labelledby="path-h" lang={lang}>
+      <h2 id="path-h" className="h-small">{t.pathTitle}</h2>
+      <ol className="path-steps">
+        <li className="path-step">
+          <span className="path-num">1</span>
+          <div>
+            <span className="path-kicker">{t.whereDevice}</span>
+            <strong>{t.stepRules}</strong>
+            <p>{t.rulesDetail(t.verdict[rb.level])}</p>
+          </div>
+        </li>
+        <li className="path-step">
+          <span className="path-num">2</span>
+          <div>
+            <span className="path-kicker">{t.whereDevice}</span>
+            <strong>{t.stepKeep}</strong>
+            <p className={leak.ok ? 'leak-ok' : 'leak-bad'}>{leak.ok ? t.leakOk : t.leakBad}</p>
+            {rows.length > 0 ? (
+              <table className="boundary">
+                <thead><tr><th scope="col">{t.staysHere}</th><th scope="col">{t.modelSees}</th></tr></thead>
+                <tbody>
+                  {rows.map((row) => (
+                    <tr key={row.model}>
+                      <td className="mono" title={row.title}>{row.local}</td>
+                      <td><span className="ph">{row.model}</span></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : <p>{t.noPrivate}</p>}
+            {publicNames.length > 0 && <p>{t.publicKept(publicNames.join(', '))}</p>}
+          </div>
+        </li>
+        <li className="path-step">
+          <span className="path-num">3</span>
+          <div>
+            <span className="path-kicker">{where}</span>
+            <strong>{t.stepExplain}</strong>
+            <PathExplain planned={planned} done={done} t={t} leakOk={leak.ok} />
+          </div>
+        </li>
+      </ol>
+    </section>
+  );
+}
+
+function PathExplain({ planned, done, t, leakOk }: { planned: Route | { blocked: string }; done: Receipt | null; t: Strings; leakOk: boolean }) {
+  if (!leakOk) return <p>{t.leakBad}</p>;
+  if ('blocked' in planned) return <p>{planned.blocked}</p>;
+  const why = t.reasons[planned.key]?.(planned.vars) ?? planned.reason;
+  if (!done) return <p><span className="mono">{planned.mode}</span> · {why}</p>;
+  const drifted = done.mode !== planned.mode;
+  return (
+    <>
+      <p><span className="mono">inferenceSource {done.source}</span> · {done.model} · <span className="mono">mode {done.mode}</span></p>
+      <p>{t.reasons[done.reasonKey]?.(done.reasonVars) ?? done.reason}</p>
+      {drifted && <p>{t.nextExplain}: <span className="mono">{planned.mode}</span> · {why}</p>}
+    </>
   );
 }

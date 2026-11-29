@@ -6,7 +6,7 @@ import {
   type GenerativeModel, type AI,
 } from 'firebase/ai';
 import type { Readback } from './decode';
-import { redactText } from './redact';
+import { redactText, scanPrompt } from './redact';
 
 /* ------------------------------ configuration ----------------------------- */
 // Values are injected at build time from CI variables. Nothing secret lives in the repo.
@@ -76,6 +76,25 @@ export function start(): Promise<void> {
 }
 
 export function getRouting(): RoutingConfig { return routing; }
+
+/** Chrome exposes LanguageModel only when the built-in model API exists. */
+export function hasLanguageModel(): boolean {
+  const LM = (globalThis as { LanguageModel?: { availability?: unknown } }).LanguageModel;
+  return typeof LM?.availability === 'function';
+}
+
+/**
+ * @firebase/ai builds no on-device adapter when LanguageModel is missing, and
+ * callCloudOrDevice then sends the request to the cloud before it looks at
+ * ONLY_ON_DEVICE. Cloud-off must not take that path. A cloud inferenceSource
+ * on an only-on-device call is discarded for the same reason.
+ */
+export function onDeviceBlock(mode: InferenceMode, hasApi: boolean, source?: 'on_device' | 'in_cloud'): string | null {
+  if (mode !== InferenceMode.ONLY_ON_DEVICE) return null;
+  if (!hasApi) return 'Gemini Nano isn’t available in this browser and cloud fallback is off, so Readback did not send this prompt (ONLY_ON_DEVICE).';
+  if (source && source !== 'on_device') return 'Cloud fallback is off, but this answer did not come from the device (inferenceSource). Readback discarded it.';
+  return null;
+}
 
 /* ------------------------- on-device availability ------------------------- */
 export type DeviceState = 'available' | 'downloadable' | 'downloading' | 'unavailable' | 'unsupported';
@@ -216,6 +235,9 @@ export interface Explanation { headline: string; whatHappens: string[]; worstCas
 
 export async function run<T>(kind: 'explain' | 'ask', prompt: string, lang: string, r: Route, onProgress?: (p: number) => void): Promise<{ data: T; receipt: Receipt }> {
   await start();
+  if (!scanPrompt(prompt).ok) throw new Error('Leak check stopped the call: the prompt still had a raw address, long hex, or email.');
+  const blocked = onDeviceBlock(r.mode, hasLanguageModel());
+  if (blocked) throw new Error(blocked);
   const m = model(kind, r.mode, lang);
   if (r.mode !== InferenceMode.ONLY_IN_CLOUD) {
     // Must run inside a user gesture; the first call may start the Nano download.
@@ -231,7 +253,10 @@ export async function run<T>(kind: 'explain' | 'ask', prompt: string, lang: stri
     res = await m.generateContent(prompt);
   }
   const ms = Math.round(performance.now() - t0);
-  const source = (res.response.inferenceSource ?? (r.mode === InferenceMode.ONLY_ON_DEVICE ? 'on_device' : 'in_cloud')) as Receipt['source'];
+  const reported = res.response.inferenceSource;
+  const source: Receipt['source'] = reported === 'on_device' || reported === 'in_cloud' ? reported : 'in_cloud';
+  const slipped = onDeviceBlock(r.mode, true, source);
+  if (slipped) throw new Error(slipped);
   const data = parseJson<T>(res.response.text());
   return { data, receipt: { source, mode: r.mode, reason: r.reason, reasonKey: r.key, reasonVars: r.vars, ms, sent: prompt, model: source === 'on_device' ? 'Gemini Nano (Chrome)' : routing.cloudModel } };
 }

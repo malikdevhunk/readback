@@ -1,8 +1,9 @@
 import { describe, it, expect } from 'vitest';
+import { InferenceMode } from 'firebase/ai';
 import { decode, DecodeError } from './decode';
 import { SAMPLES } from './samples';
-import { redactText } from './redact';
-import { explainPrompt } from './ai';
+import { redactText, scanPrompt, countRedactions, boundary } from './redact';
+import { explainPrompt, askPrompt, route, onDeviceBlock, hasLanguageModel } from './ai';
 import { STRINGS } from './i18n';
 
 const get = (id: string) => SAMPLES.find((s) => s.id === id)!;
@@ -74,7 +75,7 @@ describe('interface languages', () => {
     for (const l of ['hi', 'es', 'ja']) expect(flat(STRINGS[l]).sort()).toEqual(want);
   });
   it('Hindi labels are not English', () => {
-    for (const k of ['plain', 'worst', 'checks', 'ask', 'receipt', 'explainBtn', 'fields'] as const) {
+    for (const k of ['plain', 'worst', 'checks', 'ask', 'receipt', 'explainBtn', 'fields', 'pathTitle', 'leakOk'] as const) {
       expect(STRINGS.hi[k]).not.toBe(STRINGS.en[k]);
       expect(STRINGS.hi[k]).toMatch(/[\u0900-\u097F]/);
     }
@@ -85,5 +86,69 @@ describe('interface languages', () => {
     expect(p).toContain('Write in Hindi');
     expect(p).toContain('PhonePe');
     expect(p).toContain('VERDICT: Do not sign');
+  });
+  it('Hindi names the split and the leak check', () => {
+    for (const k of ['pathTitle', 'leakOk', 'staysHere', 'stepKeep'] as const) {
+      expect(STRINGS.hi[k]).not.toBe(STRINGS.en[k]);
+      expect(STRINGS.hi[k]).toMatch(/[\u0900-\u097F]/);
+    }
+  });
+});
+
+describe('hybrid privacy', () => {
+  it('never puts a raw address, long hex, or email in any sample prompt', () => {
+    for (const s of SAMPLES) {
+      const rb = decode(s.body(), { site: s.site });
+      for (const lang of ['en', 'hi', 'es', 'ja']) {
+        const scan = scanPrompt(explainPrompt(rb, lang));
+        expect(scan).toEqual({ ok: true, addresses: 0, longHex: 0, emails: 0 });
+      }
+      const asked = askPrompt(rb, `is 0x${'ab'.repeat(20)} safe? mail a@b.co 0x${'cd'.repeat(32)}`, 'en');
+      expect(scanPrompt(asked.prompt).ok).toBe(true);
+      expect(asked.prompt).not.toMatch(/0x[0-9a-fA-F]{16,}/);
+      expect(asked.prompt).not.toMatch(/[\w.+-]+@[\w-]+\.[\w.]+/);
+    }
+  });
+  it('stops a prompt that still contains a raw address or long hex', () => {
+    const rb = run('permit2-claim');
+    const addr = rb.entities.find((e) => !e.label)!.value;
+    const dirtyAddr = scanPrompt(`${explainPrompt(rb, 'en')}\n${addr}`);
+    expect(dirtyAddr.ok).toBe(false);
+    expect(dirtyAddr.addresses).toBe(1);
+    const dirtyHex = scanPrompt(`${explainPrompt(rb, 'en')}\n0x${'ef'.repeat(32)}`);
+    expect(dirtyHex.longHex).toBe(1);
+    expect(dirtyHex.ok).toBe(false);
+    expect(scanPrompt('mail me a@b.co').emails).toBe(1);
+  });
+  it('counts private values, not instruction examples or the your-wallet phrase', () => {
+    const rb = run('permit2-claim');
+    const p = explainPrompt(rb, 'en');
+    expect(p).toContain('[YOUR_WALLET]');
+    expect(p).toContain('[SPENDER]');
+    expect(rb.entities.some((e) => e.placeholder === '[YOUR_WALLET]')).toBe(false);
+    expect(countRedactions(p, rb.entities)).toBe(1);
+    expect((p.match(/\[[A-Z][A-Z0-9_]*\]/g) ?? []).length).toBeGreaterThan(1);
+  });
+  it('lists private addresses separately from public contract names', () => {
+    const b = boundary(run('permit2-claim').entities);
+    expect(b.rows.map((r) => r.model)).toContain('[SPENDER]');
+    expect(b.rows.every((r) => !/0x[0-9a-fA-F]{40}/.test(r.local))).toBe(true);
+    expect(b.rows.every((r) => !/0x[0-9a-fA-F]{40}/.test(r.model))).toBe(true);
+    expect(b.publicNames).toEqual(expect.arrayContaining(['USDC']));
+  });
+  it('routes Hindi only to the cloud and cloud-off only to the device', () => {
+    expect(route('hi', 100, true, 'available')).toMatchObject({ mode: InferenceMode.ONLY_IN_CLOUD, key: 'langCloud' });
+    expect(route('en', 100, false, 'unsupported')).toMatchObject({ mode: InferenceMode.ONLY_ON_DEVICE, key: 'cloudOff' });
+    expect(route('en', 100, true, 'unsupported')).toMatchObject({ mode: InferenceMode.PREFER_ON_DEVICE, key: 'noBuiltin' });
+  });
+  it('does not send ONLY_ON_DEVICE when Gemini Nano is missing, and discards a cloud source', () => {
+    expect(hasLanguageModel()).toBe(false);
+    expect(onDeviceBlock(InferenceMode.ONLY_ON_DEVICE, false)).toMatch(/ONLY_ON_DEVICE/);
+    expect(onDeviceBlock(InferenceMode.ONLY_ON_DEVICE, false)).toMatch(/did not send/);
+    expect(onDeviceBlock(InferenceMode.PREFER_ON_DEVICE, false)).toBeNull();
+    expect(onDeviceBlock(InferenceMode.ONLY_IN_CLOUD, false)).toBeNull();
+    expect(onDeviceBlock(InferenceMode.ONLY_ON_DEVICE, true, 'in_cloud')).toMatch(/inferenceSource/);
+    expect(onDeviceBlock(InferenceMode.ONLY_ON_DEVICE, true, 'on_device')).toBeNull();
+    expect(onDeviceBlock(InferenceMode.PREFER_ON_DEVICE, true, 'in_cloud')).toBeNull();
   });
 });

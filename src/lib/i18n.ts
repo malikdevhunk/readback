@@ -34,6 +34,21 @@ export interface Strings {
   cloudNote: (n: number) => string;
   seeLocal: string;
   seeCloud: string;
+  pathTitle: string;
+  stepRules: string;
+  stepKeep: string;
+  stepExplain: string;
+  whereDevice: string;
+  rulesDetail: (verdict: string) => string;
+  leakOk: string;
+  leakBad: string;
+  staysHere: string;
+  modelSees: string;
+  publicKept: (names: string) => string;
+  noPrivate: string;
+  thisAnswer: string;
+  nextExplain: string;
+  modes: Record<'prefer_on_device' | 'only_on_device' | 'only_in_cloud' | 'prefer_in_cloud', string>;
   reasons: Record<ReasonKey, (v?: Record<string, string>) => string>;
 }
 
@@ -71,6 +86,26 @@ const en: Strings = {
   cloudNote: (n) => `${n} ${n === 1 ? 'value was' : 'values were'} replaced with placeholders before sending.`,
   seeLocal: 'See the prompt Gemini Nano read',
   seeCloud: 'See exactly what was sent',
+  pathTitle: 'How this read is split',
+  stepRules: 'Verdict',
+  stepKeep: 'Redaction',
+  stepExplain: 'Explanation',
+  whereDevice: 'On this device',
+  rulesDetail: (v) => `Fixed rules chose “${v}”. Gemini cannot change it.`,
+  leakOk: 'Leak check passed. No raw address, long hex, or email is in the prompt.',
+  leakBad: 'Leak check failed. The model is not called.',
+  staysHere: 'In this tab',
+  modelSees: 'Model sees',
+  publicKept: (names) => `Public names kept: ${names}. Their addresses are not in the prompt.`,
+  noPrivate: 'No private address in this prompt.',
+  thisAnswer: 'This answer',
+  nextExplain: 'Next explanation',
+  modes: {
+    prefer_on_device: 'On this device first',
+    only_on_device: 'This device only',
+    only_in_cloud: 'Cloud only',
+    prefer_in_cloud: 'Cloud first',
+  },
   reasons: {
     langCloud: (v) => `Gemini Nano in Chrome can’t write ${v?.lang ?? ''} yet, so this goes to the cloud model, redacted.`,
     longCloud: (v) => `This request is long (${v?.n} characters), so the cloud model goes first.`,
@@ -114,6 +149,26 @@ const hi: Strings = {
   cloudNote: (n) => `भेजने से पहले ${n} वैल्यू को प्लेसहोल्डर से बदल दिया गया।`,
   seeLocal: 'देखिए Gemini Nano ने क्या पढ़ा',
   seeCloud: 'देखिए ठीक-ठीक क्या भेजा गया',
+  pathTitle: 'यह रीड कैसे बँटी है',
+  stepRules: 'फैसला',
+  stepKeep: 'पते छिपाना',
+  stepExplain: 'समझाना',
+  whereDevice: 'इस डिवाइस पर',
+  rulesDetail: (v) => `तय नियमों ने “${v}” चुना। Gemini इसे बदल नहीं सकता।`,
+  leakOk: 'लीक जाँच पास हुई। प्रॉम्प्ट में कोई कच्चा पता, लंबा हेक्स या ईमेल नहीं है।',
+  leakBad: 'लीक जाँच फेल हुई। मॉडल को नहीं बुलाया गया।',
+  staysHere: 'इस टैब में',
+  modelSees: 'मॉडल देखता है',
+  publicKept: (names) => `सार्वजनिक नाम रखे गए: ${names}। उनके पते प्रॉम्प्ट में नहीं हैं।`,
+  noPrivate: 'इस प्रॉम्प्ट में कोई निजी पता नहीं है।',
+  thisAnswer: 'यह जवाब',
+  nextExplain: 'अगली व्याख्या',
+  modes: {
+    prefer_on_device: 'पहले इस डिवाइस पर',
+    only_on_device: 'सिर्फ़ इस डिवाइस पर',
+    only_in_cloud: 'सिर्फ़ क्लाउड',
+    prefer_in_cloud: 'पहले क्लाउड',
+  },
   reasons: {
     langCloud: (v) => `Chrome का Gemini Nano अभी ${nativeName[v?.lang ?? ''] ?? ''} नहीं लिख सकता, इसलिए ये क्लाउड मॉडल के पास गया, पते छिपाकर।`,
     longCloud: (v) => `ये रिक्वेस्ट लंबी है (${v?.n} अक्षर), इसलिए पहले क्लाउड मॉडल चला।`,
@@ -157,6 +212,26 @@ const es: Strings = {
   cloudNote: (n) => `${n} ${n === 1 ? 'valor se reemplazó' : 'valores se reemplazaron'} por marcadores antes de enviar.`,
   seeLocal: 'Ver el texto que leyó Gemini Nano',
   seeCloud: 'Ver exactamente qué se envió',
+  pathTitle: 'Cómo se reparte esta lectura',
+  stepRules: 'Veredicto',
+  stepKeep: 'Ocultación',
+  stepExplain: 'Explicación',
+  whereDevice: 'En este dispositivo',
+  rulesDetail: (v) => `Las reglas fijas eligieron “${v}”. Gemini no puede cambiarlo.`,
+  leakOk: 'Control de fuga superado. El prompt no tiene direcciones, hex largos ni correos.',
+  leakBad: 'Control de fuga fallido. El modelo no se llama.',
+  staysHere: 'En esta pestaña',
+  modelSees: 'El modelo ve',
+  publicKept: (names) => `Nombres públicos conservados: ${names}. Sus direcciones no van en el prompt.`,
+  noPrivate: 'No hay direcciones privadas en este prompt.',
+  thisAnswer: 'Esta respuesta',
+  nextExplain: 'Próxima explicación',
+  modes: {
+    prefer_on_device: 'Primero en este dispositivo',
+    only_on_device: 'Solo este dispositivo',
+    only_in_cloud: 'Solo en la nube',
+    prefer_in_cloud: 'Primero en la nube',
+  },
   reasons: {
     langCloud: (v) => `Gemini Nano en Chrome aún no escribe en ${nativeName[v?.lang ?? ''] ?? ''}, así que esto va al modelo en la nube, con datos ocultos.`,
     longCloud: (v) => `La solicitud es larga (${v?.n} caracteres), así que primero responde el modelo en la nube.`,
@@ -200,6 +275,26 @@ const ja: Strings = {
   cloudNote: (n) => `送信前に ${n} 個の値をプレースホルダーに置き換えました。`,
   seeLocal: 'Gemini Nano が読んだ内容を見る',
   seeCloud: '送信した内容をそのまま見る',
+  pathTitle: 'この読み取りの分かれ方',
+  stepRules: '判定',
+  stepKeep: '伏せ字',
+  stepExplain: '説明',
+  whereDevice: 'この端末',
+  rulesDetail: (v) => `固定ルールが「${v}」を選びました。Gemini はこれを変えられません。`,
+  leakOk: '漏えい確認は合格です。プロンプトに生のアドレス、長い16進、メールはありません。',
+  leakBad: '漏えい確認は不合格です。モデルは呼ばれません。',
+  staysHere: 'このタブに残る',
+  modelSees: 'モデルが見るもの',
+  publicKept: (names) => `公開名はそのまま: ${names}。アドレスはプロンプトに入りません。`,
+  noPrivate: 'このプロンプトに個人のアドレスはありません。',
+  thisAnswer: 'この回答',
+  nextExplain: '次の説明',
+  modes: {
+    prefer_on_device: 'まずこの端末',
+    only_on_device: 'この端末だけ',
+    only_in_cloud: 'クラウドのみ',
+    prefer_in_cloud: 'まずクラウド',
+  },
   reasons: {
     langCloud: (v) => `Chrome の Gemini Nano はまだ${nativeName[v?.lang ?? ''] ?? ''}で書けないため、アドレスを伏せてクラウドモデルに送りました。`,
     longCloud: (v) => `リクエストが長い（${v?.n} 文字）ため、まずクラウドモデルを使いました。`,
